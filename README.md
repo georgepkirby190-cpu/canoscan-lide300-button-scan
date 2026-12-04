@@ -154,4 +154,4 @@ touched is listed in `setup.log`.
 
 ## License
 
-MIT
+Public domain — [The Unlicense](https://unlicense.org). Do whatever you like with it; no attribution required.
