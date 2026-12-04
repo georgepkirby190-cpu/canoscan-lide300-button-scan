@@ -1,0 +1,14 @@
+# Install-time artifacts (machine specific)
+registry-backup/
+*.reg
+setup.log
+
+# Scan output / logs, if the tool dir is ever placed inside the repo
+*.png
+scan.log
+settings.ini
+
+# Build leftovers
+bin/
+obj/
+*.pdb
