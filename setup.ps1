@@ -20,7 +20,6 @@ param(
     [string]$ToolDir = 'C:\Tools\CanoScanButton',
     [string]$ScanDir,
     [string]$DeviceName,
-    [string]$Naps2Path = 'C:\Program Files\NAPS2\NAPS2.Console.exe',
 
     [int]$Dpi = 600,
     [ValidateSet('color', 'gray', 'bw')][string]$Color = 'color',
@@ -29,7 +28,6 @@ param(
     [string]$ScanGearPackage,
     [switch]$WithScanGear,
     [switch]$SkipScanGear,
-    [switch]$AllowMissingNaps2,
 
     [switch]$Force,
     [switch]$NoShortcuts,
@@ -173,7 +171,6 @@ function Write-SettingsFile {
         "output=$out"
         'openkrita=0'
         "device=$dev"
-        "naps2=$Naps2Path"
         'krita='
     )
     New-Item -ItemType Directory -Force -Path $ToolDir | Out-Null
@@ -403,21 +400,6 @@ function Invoke-Install {
         if (-not $DeviceName) { $DeviceName = 'CanoScan LiDE 300' }
     }
 
-    if (-not (Test-Path $Naps2Path)) {
-        $alt = 'C:\Program Files (x86)\NAPS2\NAPS2.Console.exe'
-        if (Test-Path $alt) { $Naps2Path = $alt }
-    }
-    if (-not (Test-Path $Naps2Path)) {
-        Write-Log "NAPS2 console not found at $Naps2Path" ERROR
-        Write-Log 'Install the NAPS2 MSI first (not the Store build):' ERROR
-        Write-Log '  https://github.com/cyanfish/naps2/releases  ->  naps2-<version>-win-x64.msi' ERROR
-        if (-not $AllowMissingNaps2) { throw 'NAPS2 is required by the current scan engine. Aborting.' }
-        Write-Log 'Continuing anyway (-AllowMissingNaps2). Scanning will fail until NAPS2 is installed.' WARN
-    }
-    else {
-        Write-Log "NAPS2: $Naps2Path" OK
-    }
-
     Build-Tool
     Write-SettingsFile
     Register-ButtonHandler
@@ -466,6 +448,8 @@ function Invoke-Install {
     Write-Section 'Verification'
     $exe = Join-Path $ToolDir 'CanonScan.exe'
     if (Test-Path $exe) { Write-Log "Program:    $exe" OK } else { Write-Log "Program missing: $exe" ERROR }
+    $twainExe = Join-Path $ToolDir 'TwainScan.exe'
+    if (Test-Path $twainExe) { Write-Log "TWAIN:      $twainExe" OK } else { Write-Log "TWAIN helper missing: $twainExe" ERROR }
     if (Test-ButtonHandler) { Write-Log 'Buttons:    registered' OK } else { Write-Log 'Buttons:    NOT registered' ERROR }
     if (Test-Path (Join-Path $ToolDir 'settings.ini')) { Write-Log 'Settings:   ok' OK } else { Write-Log 'Settings:   missing' WARN }
     $sg = if (Test-ScanGear) { 'installed (max 2400 dpi)' } else { 'not installed (max 600 dpi)' }
@@ -535,7 +519,6 @@ function Show-Status {
     Write-Host ('  program  : {0}' -f $(if (Test-Path $exe) { $exe } else { 'not installed' }))
     Write-Host ('  buttons  : {0}' -f $(if (Test-ButtonHandler) { 'registered' } else { 'not registered' }))
     Write-Host ('  ScanGear : {0}' -f $(if (Test-ScanGear) { 'installed (up to 2400 dpi)' } else { 'not installed (max 600 dpi)' }))
-    Write-Host ('  NAPS2    : {0}' -f $(if (Test-Path $Naps2Path) { 'found' } else { 'MISSING' })) -ForegroundColor $(if (Test-Path $Naps2Path) { 'Gray' } else { 'Yellow' })
     $ini = Join-Path $ToolDir 'settings.ini'
     if (Test-Path $ini) {
         $line = (Select-String -Path $ini -Pattern '^output=' | Select-Object -First 1).Line

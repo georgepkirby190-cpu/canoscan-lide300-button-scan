@@ -12,3 +12,7 @@ settings.ini
 bin/
 obj/
 *.pdb
+
+# ScanGear UI state files
+SCNUI.DAT
+USER.DAT

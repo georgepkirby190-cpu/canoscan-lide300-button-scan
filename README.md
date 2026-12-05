@@ -1,59 +1,76 @@
 # CanoScan LiDE 300 — one-press scanning
 
-Press a button on the scanner, get a high-resolution PNG on disk. No Canon
-application suite: the scanner's Windows driver does the work, and a small
-settings program turns the front buttons into scan / open-settings actions.
+Turn the four buttons on a Canon CanoScan LiDE 300 into a scan button and a
+settings button. Press one, get a high-resolution PNG. No Canon application
+suite, no third-party scanner program.
 
 | Button | Action |
 | --- | --- |
-| PDF (left) | Scan with current settings |
-| AUTO SCAN (2nd left) | Scan with current settings |
-| COPY (3rd left) | Open the settings window |
+| PDF (left) | Scan with the current settings |
+| AUTO SCAN (2nd from left) | Scan with the current settings |
+| COPY (3rd from left) | Open the settings window |
 | SEND (right) | Open the settings window |
 
-A small progress window shows the settings being used, then the saved filename
-and size. Files are named `scan_YYYY-MM-DD_HH-mm-ss.png`.
+A small window shows the chosen settings, then the saved file and its size.
+Files are named `scan_YYYY-MM-DD_HH-mm-ss.png`.
 
-## What gets installed
+## Requirements
 
-| Component | Size | Needed for | How |
-| --- | --- | --- | --- |
-| Canon WIA driver | ~1 MB | Device and **front-button events** | Automatic via Windows Update when you plug the scanner in |
-| NAPS2 (MSI) | ~150 MB | Scan engine: drives the device and writes the PNG | You install it once |
-| Canon ScanGear TWAIN | ~20 MB | 1200 / 2400 dpi only | `setup.bat` installs it from Canon's package, driver files only |
-| .NET Framework 4.8 | part of Windows | Runs the settings program, compiles it | Preinstalled on Windows 10/11 |
-| **CanonScan.exe** | ~100 KB | Button handler + settings GUI | Built by `setup.bat` |
+- Windows 10 or 11, 64-bit
+- Canon CanoScan LiDE 300 connected by USB
+- Canon's WIA scanner driver — normally installed automatically by Windows Update
+- .NET Framework 4.x — part of Windows, nothing to install or download
+- Optional: Canon ScanGear (TWAIN) for scans above 600 dpi
 
-No Canon applications are installed: no IJ Scan Utility, no Quick Menu, no
-services, no autostart entries, nothing added to *Apps & features*.
+| Component | Size | Needed for |
+| --- | --- | --- |
+| Canon WIA driver | ~1 MB | The device itself and its button events |
+| Canon ScanGear | ~20 MB | 1200 / 2400 dpi (the WIA driver stops at 600) |
+| This program | ~150 KB | Button handling and the settings window |
 
-High resolution needs Canon's TWAIN driver because the WIA driver caps at
-**600 dpi**. If you never scan above 600, skip ScanGear entirely — you then have
-only the automatic WIA driver plus this program.
+Nothing else is installed. No services, no startup entries, no third-party
+scanner software. ScanGear is installed from Canon's own package as driver
+files only — the setup does not install IJ Scan Utility or any Canon program.
 
-## Quick start
+## Install
 
-1. Plug the scanner in and wait for Windows to finish installing it.
-   Check *Device Manager → Imaging devices → CanoScan LiDE 300*.
-2. Install **NAPS2 from the MSI**, not the Microsoft Store build:
-   <https://github.com/cyanfish/naps2/releases> → `naps2-<version>-win-x64.msi`
-   (the Store/MSIX build has no stable console path).
-3. Download this repo and **double-click `setup.bat`**.
-   It asks for Administrator rights, shows what it found, and offers a menu:
-   install with defaults, install with custom paths, or uninstall.
-   If ScanGear is missing it offers to download and install the 1200/2400 dpi
-   driver from Canon (~59 MB, one time).
-4. Put a page on the glass, close the lid, press **PDF**.
+1. **Plug in the scanner** and wait for Windows to finish installing it.
+   Check *Device Manager → Imaging devices → CanoScan LiDE 300*. If it is
+   missing, run Windows Update → *Optional updates*, or install Canon's scanner
+   driver from Canon's support site (driver only; the applications are not
+   needed).
 
-## Setup from the command line
+2. **Get this project**: `git clone <repo-url>` or download the ZIP and extract it.
 
-`setup.bat` forwards every parameter to `setup.ps1`:
+3. **Double-click `setup.bat`.** It asks for Administrator rights, shows what it
+   detected, and offers a menu:
+
+   ```
+   1) Install or repair (defaults)
+   2) Install with custom paths / settings
+   3) Uninstall
+   4) Exit
+   ```
+
+   Choose 1. It builds the program, registers the button handler, and creates a
+   Start Menu / desktop shortcut.
+
+4. **High-resolution scans (optional).** If ScanGear is not installed, the setup
+   offers to add it: it downloads Canon's driver package once and installs only
+   the TWAIN part, with no wizards, no Canon applications, and no Print Spooler
+   requirement. Answer *yes* if you want 1200 or 2400 dpi; answer *no* to stay at
+   600 dpi with nothing but Windows' own driver.
+
+5. **Test it.** Put a page on the glass, close the lid, press **PDF**.
+
+### Command line
+
+`setup.bat` passes parameters to `setup.ps1`:
 
 ```bat
 setup.bat -Install -Quiet
 setup.bat -Install -ToolDir "D:\Apps\CanonScan" -ScanDir "D:\Scans" -Dpi 1200
-setup.bat -Install -WithScanGear -ScanGearPackage C:\downloads\lide300.exe
-setup.bat -Uninstall
+setup.bat -Install -SkipScanGear
 setup.bat -Uninstall -RemoveScanGear -RemoveToolDir -Quiet
 ```
 
@@ -61,78 +78,22 @@ setup.bat -Uninstall -RemoveScanGear -RemoveToolDir -Quiet
 | --- | --- | --- |
 | `-Install` / `-Uninstall` | menu | Action; omit both for the interactive menu |
 | `-ToolDir` | `C:\Tools\CanoScanButton` | Where the program and `settings.ini` live |
-| `-ScanDir` | `Pictures\Scans` | Where PNGs are written (existing settings are kept unless `-Force`) |
-| `-DeviceName` | auto-detect | WIA device name |
-| `-Naps2Path` | `C:\Program Files\NAPS2\NAPS2.Console.exe` | Scan engine |
-| `-Dpi` | `600` | Default resolution for a new settings file |
+| `-ScanDir` | `Pictures\Scans` | Where PNGs are written |
+| `-DeviceName` | detected | Scanner name, if detection picks the wrong device |
+| `-Dpi` | `600` | Resolution for a new settings file |
 | `-Color` | `color` | `color`, `gray` or `bw` |
 | `-PageSize` | `a4` | `a4`, `letter`, `a5` or `full` (whole glass) |
-| `-WithScanGear` / `-SkipScanGear` | ask | Install the high-resolution TWAIN driver, or explicitly skip it |
-| `-ScanGearPackage` | download | Path to Canon's `sc68-win-lide300-*.exe` or an extracted copy |
+| `-WithScanGear` / `-SkipScanGear` | ask | Install the high-resolution driver, or explicitly skip it |
+| `-ScanGearPackage` | download | Path to Canon's `sc68-win-lide300-*.exe` |
 | `-Force` | off | Overwrite an existing `settings.ini` |
-| `-NoShortcuts` | off | Do not create Start Menu / desktop shortcuts |
+| `-NoShortcuts` | off | Do not create shortcuts |
 | `-Quiet` | off | No prompts (scripted installs) |
-| `-RemoveScanGear` | off | Also remove the TWAIN driver on uninstall |
-| `-RemoveToolDir` | off | Also delete the program folder on uninstall |
-| `-RestoreStiBackup` | off | Restore the previous button handlers from `registry-backup\` |
+| `-RemoveScanGear` | off | Also remove ScanGear when uninstalling |
+| `-RemoveToolDir` | off | Also delete the program folder when uninstalling |
+| `-RestoreStiBackup` | off | Restore the previous button handlers |
 | `-LogFile` | `setup.log` next to the script | Install log |
 
-Every run appends a timestamped log; it is written even when the installer fails.
-
-## Settings
-
-Start Menu **CanoScan LiDE 300 Settings**, the desktop shortcut, or the COPY /
-SEND buttons open a small window with resolution, colour, page size, output
-folder and an optional "open each scan in Krita" toggle. **Scan now** tests the
-current settings without using the scanner buttons.
-
-Settings are stored in `settings.ini` and re-read on every press.
-
-## Resolution, honestly
-
-The WIA driver exposes **50–600 dpi**; anything higher is silently clamped. Above
-600 dpi the program switches to TWAIN (ScanGear) automatically, so the "Auto"
-scan engine setting does the right thing:
-
-| Setting | Driver used | Pixels (A4) | PNG size | Time |
-| --- | --- | --- | --- | --- |
-| 600 dpi | WIA | 4960 × 7014 | 65–80 MB | ~35 s |
-| 1200 dpi | TWAIN | 9920 × 14028 | ~300 MB | ~3 min |
-| 2400 dpi | TWAIN | 19840 × 28056 | ~1–1.5 GB | ~10 min (estimate) |
-
-Scans are the full sheet, uncropped, so post-processing (Krita) gets the whole
-frame. The scan timeout scales with resolution so long scans are not cut short.
-
-## How the buttons work
-
-Canon's driver registers four push-button events (`PushButtonPushed1..4`) under
-
-```
-HKLM\SYSTEM\CurrentControlSet\Control\Class\{6bdd1fc6-810f-11d0-bec7-08002be2092f}\0001\Events
-```
-
-pointing at `LaunchApplications = IJ Scan Utility`, an app that is not installed.
-Windows therefore forwards each press to its registered STI *proxy* handler.
-NAPS2 installs itself there; `setup.bat` replaces it with `CanonScan.exe`.
-
-The handler receives `/StiDevice:<id> /StiEvent:<event GUID>`, maps the GUID to
-"scan" or "settings", and for a scan runs NAPS2's console with the stored
-settings. Everything is logged to `scan.log` next to the program.
-
-## Troubleshooting
-
-- **Buttons do nothing.** Re-run `setup.bat` (a NAPS2 update can re-register
-  itself as the button handler). `setup.log` and `scan.log` show what happened.
-- **"Scan failed".** The scanner is likely held by another program (an open NAPS2
-  window, for example). Close it and press again; hung scans are killed
-  automatically.
-- **Install says NAPS2 is missing.** Install the MSI and re-run, or pass
-  `-AllowMissingNaps2` and install it later.
-- **Canon's own wizard was used instead of this repo.** It requires the Print
-  Spooler and force-installs IJ Scan Utility (85 MB). `setup.bat` needs neither.
-- **Two windows during high-resolution scans.** ScanGear draws its own progress
-  indicator. Known issue; the fix is to suppress the data source UI when the
-  scan engine becomes native.
+Every run writes a timestamped log, including failures.
 
 ## Uninstall
 
@@ -140,18 +101,80 @@ settings. Everything is logged to `scan.log` next to the program.
 setup.bat -Uninstall
 ```
 
-Interactive mode asks whether to also remove ScanGear, delete the program
-folder, and restore the previous button handlers. Everything the installer
-touched is listed in `setup.log`.
+Interactive uninstall asks whether to also remove ScanGear, delete the program
+folder, and restore the button handlers that existed before installation. Your
+`settings.ini` and scans are kept unless you choose to delete the folder.
 
-## Notes
+Manual removal is equally simple: delete `C:\Tools\CanoScanButton`, the Start
+Menu shortcut and the desktop shortcut, then run the command above if you also
+installed ScanGear.
 
-- Tested on Windows 10 Pro 22H2 x64, driver 20.11.0.898, NAPS2 8.6.1.
-- The button mechanism needs a driver that registers STI push-button events;
-  other Canon LiDE models may work unchanged.
-- The settings program is compiled with the C# compiler that ships with
-  Windows — no SDK, Python or build tools required.
+## Settings
+
+Open **CanoScan LiDE 300 Settings** from the Start Menu, the desktop shortcut, or
+by pressing **COPY** / **SEND**. The window offers resolution, colour mode, page
+size, output folder, and an option to open each scan in an external editor
+(auto-detected where possible). **Scan now** tests the settings without using the
+scanner buttons.
+
+Settings are stored in `settings.ini` and re-read on every press.
+
+## Notes and troubleshooting
+
+- **A button does nothing.** Run `setup.bat` again (repair). The logs
+  (`setup.log` and `scan.log` in the program folder) record every press.
+- **"Scan failed — the scanner is busy".** Another program is using the scanner.
+  Close it and press again.
+- **Buttons still open the old scanner software.** A repair removes handlers
+  that point at other applications.
+- **Very large scans.** Above roughly 1200 dpi, expect minutes per page and
+  files in the hundreds of megabytes; 2400 dpi is the scanner's optical limit.
+  During a high-resolution scan a temporary BMP (about the same size as the raw
+  image, ~1.7 GB at 2400 dpi) is written next to the PNG and deleted when
+  conversion finishes, so keep that much free space on the output drive.
+- **Antivirus flags the program.** Small unsigned .NET utilities sometimes trip
+  generic heuristics. Windows Defender has reported `CanonScan.exe` as
+  `Trojan:MSIL/KillMBR.RDD!MTB`; the program only scans, writes image files and
+  launches its own helper. If this happens, add an exclusion for the program
+  folder, or submit the file to your antivirus vendor as a false positive.
+- **Do not use Canon's full software installer unless you want its applications.**
+  It requires the Print Spooler and installs IJ Scan Utility (about 85 MB).
+  `setup.bat` needs neither.
+
+Resolution and file size, measured on a typical page:
+
+| Setting | Pixels (A4) | PNG size | Time |
+| --- | --- | --- | --- |
+| 600 dpi | 4962 × 7014 | 65–80 MB | ~35 s |
+| 1200 dpi | 9924 × 14028 | 170–300 MB | ~2 min |
+| 2400 dpi | 19848 × 28056 | ~630 MB | ~12 min |
+
+The 2400 dpi figure includes writing and converting a 1.67 GB temporary BMP;
+the scan itself takes about 8 minutes on this machine.
+
+## Technical overview
+
+- **Buttons.** Canon's driver registers four push-button events
+  (`PushButtonPushed1..4`) under
+  `HKLM\SYSTEM\CurrentControlSet\Control\Class\{6bdd1fc6-...}\<instance>\Events`.
+  Windows forwards each press to its STI proxy handler. Setup replaces the
+  handler with `CanonScan.exe`, which receives the event GUID and decides
+  between "scan" and "open settings".
+- **600 dpi and below** uses the WIA driver directly from the 64-bit program
+  (COM, no helper process).
+- **Above 600 dpi** the program starts `TwainScan.exe`, a small 32-bit helper
+  that drives Canon ScanGear through TWAIN. ScanGear writes the image itself as
+  a BMP; the 64-bit program converts it to PNG and deletes the temporary file.
+  The 32-bit helper exists because Canon's TWAIN data source is 32-bit, and it
+  lets the driver stream large scans to disk instead of holding them in memory.
+- **Driver choice** is automatic: WIA up to 600 dpi, TWAIN above. It can be
+  forced in Settings.
+- **Layout:** `src/CanonScan.cs` (settings window, WIA, button handling),
+  `src/TwainScan.cs` (TWAIN helper), `build.ps1`, `setup.bat`, `setup.ps1`.
+
+Tested on Windows 10 Pro 22H2 x64 with Canon driver 20.11.0.898.
 
 ## License
 
-Public domain — [The Unlicense](https://unlicense.org). Do whatever you like with it; no attribution required.
+This is free and unencumbered software released into the public domain.
+See [LICENSE](LICENSE) for the full text (The Unlicense).

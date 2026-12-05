@@ -1,8 +1,11 @@
 using System;
+using System.Collections;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -91,7 +94,6 @@ namespace CanonScan
         public string OutputFolder = "";       // defaults to Pictures\Scans
         public bool OpenInKrita = false;
         public string Device = "CanoScan LiDE 300";
-        public string Naps2Path = @"C:\Program Files\NAPS2\NAPS2.Console.exe";
         public string KritaPath = "";
 
         public static string DefaultOutputFolder
@@ -142,7 +144,6 @@ namespace CanonScan
                             case "output": s.OutputFolder = val; break;
                             case "openkrita": s.OpenInKrita = (val == "1" || val.ToLowerInvariant() == "true"); break;
                             case "device": s.Device = val; break;
-                            case "naps2": s.Naps2Path = val; break;
                             case "krita": s.KritaPath = val; break;
                         }
                     }
@@ -155,25 +156,7 @@ namespace CanonScan
             s.OutputFolder = Environment.ExpandEnvironmentVariables(s.OutputFolder);
             if (string.IsNullOrEmpty(s.OutputFolder)) s.OutputFolder = DefaultOutputFolder;
             if (string.IsNullOrEmpty(s.KritaPath)) s.KritaPath = FindKrita();
-            if (string.IsNullOrEmpty(s.Naps2Path) || !File.Exists(s.Naps2Path))
-            {
-                string found = FindNaps2();
-                if (found != null) s.Naps2Path = found;
-            }
             return s;
-        }
-
-        public static string FindNaps2()
-        {
-            string[] candidates = new string[]
-            {
-                @"C:\Program Files\NAPS2\NAPS2.Console.exe",
-                @"C:\Program Files (x86)\NAPS2\NAPS2.Console.exe",
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    @"Programs\NAPS2\NAPS2.Console.exe")
-            };
-            foreach (string c in candidates) if (File.Exists(c)) return c;
-            return null;
         }
 
         public void Save()
@@ -188,7 +171,6 @@ namespace CanonScan
             sb.AppendLine("output=" + OutputFolder);
             sb.AppendLine("openkrita=" + (OpenInKrita ? "1" : "0"));
             sb.AppendLine("device=" + Device);
-            sb.AppendLine("naps2=" + Naps2Path);
             sb.AppendLine("krita=" + KritaPath);
             File.WriteAllText(IniPath, sb.ToString(), Encoding.UTF8);
         }
@@ -225,20 +207,24 @@ namespace CanonScan
 
     static class ScanRunner
     {
-        // NAPS2 console bitdepth names
-        public static string BitDepth(string mode)
+        public static string PageLabel(string page)
         {
-            if (mode == "gray") return "gray";
-            if (mode == "bw") return "bw";
-            return "color";
+            if (page == "letter") return "Letter";
+            if (page == "a5") return "A5";
+            if (page == "full") return "whole glass";
+            return "A4";
         }
 
-        public static string PageArg(string page)
+        // Printable area in inches for the WIA backend.
+        public static void PageInches(string page, out double width, out double height)
         {
-            if (page == "letter") return "letter";
-            if (page == "a5") return "a5";
-            if (page == "full") return "8.5x11.69in";
-            return "a4";
+            switch (page)
+            {
+                case "letter": width = 8.5; height = 11.0; break;
+                case "a5": width = 5.83; height = 8.27; break;
+                case "full": width = 8.5; height = 11.69; break;
+                default: width = 8.27; height = 11.69; break;
+            }
         }
 
         // The WIA driver caps at 600 dpi; above that Canon's ScanGear TWAIN driver
@@ -248,21 +234,6 @@ namespace CanonScan
             if (s.Driver == "wia") return "wia";
             if (s.Driver == "twain") return "twain";
             return s.Dpi > 600 ? "twain" : "wia";
-        }
-
-        public static string BuildArguments(AppSettings s, string output)
-        {
-            StringBuilder sb = new StringBuilder();
-            sb.Append("-v ");
-            sb.Append("--driver " + ResolveDriver(s) + " ");
-            sb.Append("--device \"" + s.Device + "\" ");
-            sb.Append("--source glass ");
-            sb.Append("--pagesize " + PageArg(s.PageSize) + " ");
-            sb.Append("--dpi " + s.Dpi.ToString(CultureInfo.InvariantCulture) + " ");
-            sb.Append("--bitdepth " + BitDepth(s.ColorMode) + " ");
-            sb.Append("-f ");
-            sb.Append("-o \"" + output + "\"");
-            return sb.ToString();
         }
 
         public static string UniquePath(string folder, DateTime stamp)
@@ -276,6 +247,183 @@ namespace CanonScan
                 n++;
             }
             return path;
+        }
+    }
+
+    // Native WIA scanning. Talks to the driver directly through COM late binding,
+    // so no external scanner application is needed up to 600 dpi (the WIA limit).
+    static class WiaScan
+    {
+        static object Get(object target, string name)
+        {
+            return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, null);
+        }
+
+        static object Call(object target, string name, params object[] args)
+        {
+            return target.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, target, args);
+        }
+
+        // COM collections expose Item as a parameterised *property*, so it has to
+        // be read with GetProperty even though it takes arguments.
+        static object Indexed(object target, string name, params object[] args)
+        {
+            return target.GetType().InvokeMember(name, BindingFlags.GetProperty, null, target, args);
+        }
+
+        static void Set(object target, string name, object value)
+        {
+            target.GetType().InvokeMember(name, BindingFlags.SetProperty, null, target, new object[] { value });
+        }
+
+        static ArrayList DeviceInfos()
+        {
+            ArrayList list = new ArrayList();
+            Type managerType = Type.GetTypeFromProgID("WIA.DeviceManager");
+            if (managerType == null) return list;
+            object manager = Activator.CreateInstance(managerType);
+            object infos = Get(manager, "DeviceInfos");
+            int count = Convert.ToInt32(Get(infos, "Count"));
+            for (int i = 1; i <= count; i++)
+            {
+                list.Add(Indexed(infos, "Item", i));
+            }
+            return list;
+        }
+
+        static string NameOf(object deviceInfo)
+        {
+            try
+            {
+                object properties = Get(deviceInfo, "Properties");
+                object name = Indexed(properties, "Item", "Name");
+                return Convert.ToString(Get(name, "Value"));
+            }
+            catch { return null; }
+        }
+
+        public static string FindDeviceName()
+        {
+            foreach (object info in DeviceInfos())
+            {
+                string name = NameOf(info);
+                if (name != null && name.IndexOf("CanoScan", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return name;
+            }
+            return null;
+        }
+
+        static object Connect(out string deviceName)
+        {
+            foreach (object info in DeviceInfos())
+            {
+                string name = NameOf(info);
+                if (name == null) continue;
+                if (name.IndexOf("CanoScan", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    deviceName = name;
+                    return Call(info, "Connect");
+                }
+            }
+            deviceName = null;
+            return null;
+        }
+
+        static object FindProperty(object properties, int id)
+        {
+            int count = Convert.ToInt32(Get(properties, "Count"));
+            for (int i = 1; i <= count; i++)
+            {
+                object property = Indexed(properties, "Item", i);
+                if (Convert.ToInt32(Get(property, "PropertyID")) == id) return property;
+            }
+            return null;
+        }
+
+        static void SetProperty(object properties, int id, object value, bool required)
+        {
+            object property = FindProperty(properties, id);
+            if (property == null)
+            {
+                if (required) throw new Exception("The scanner does not support setting property " + id + ".");
+                return;
+            }
+            try
+            {
+                Set(property, "Value", value);
+            }
+            catch (Exception ex)
+            {
+                if (required) throw new Exception("Could not set property " + id + ": " + ex.Message);
+                AppSettings.Log("  wia: property " + id + " rejected (" + ex.Message + ")");
+            }
+        }
+
+        static int ClampToMax(object properties, int id, int value)
+        {
+            object property = FindProperty(properties, id);
+            if (property == null) return value;
+            try
+            {
+                int max = Convert.ToInt32(Get(property, "SubTypeMax"));
+                if (max > 0 && value > max) return max;
+            }
+            catch { }
+            return value;
+        }
+
+        static int DataType(string colour)
+        {
+            if (colour == "bw") return 1;    // WIA_IPA_DATATYPE: threshold
+            if (colour == "gray") return 2;  // grayscale
+            return 3;                        // colour
+        }
+
+        public static void Scan(AppSettings s, string outputPath, Action<string> status)
+        {
+            AppSettings.Log("  wia: opening device manager");
+            string deviceName;
+            object device = Connect(out deviceName);
+            if (device == null)
+                throw new Exception("No Canon scanner found over WIA. Check it is plugged in and switched on.");
+
+            AppSettings.Log("  wia: connected to " + deviceName);
+
+            object items = Get(device, "Items");
+            object item = Indexed(items, "Item", 1);
+            object properties = Get(item, "Properties");
+            AppSettings.Log("  wia: scan item ready");
+
+            if (status != null) status("Configuring " + s.Dpi + " dpi...");
+            SetProperty(properties, 4103, DataType(s.ColorMode), true);   // data type
+            SetProperty(properties, 6147, s.Dpi, true);                   // x resolution
+            SetProperty(properties, 6148, s.Dpi, true);                   // y resolution
+            SetProperty(properties, 6149, 0, false);                      // x origin
+            SetProperty(properties, 6150, 0, false);                      // y origin
+
+            double widthInches, heightInches;
+            ScanRunner.PageInches(s.PageSize, out widthInches, out heightInches);
+            int pixelsX = ClampToMax(properties, 6151, (int)Math.Round(widthInches * s.Dpi));
+            int pixelsY = ClampToMax(properties, 6152, (int)Math.Round(heightInches * s.Dpi));
+            SetProperty(properties, 6151, pixelsX, true);                 // x extent
+            SetProperty(properties, 6152, pixelsY, true);                 // y extent
+
+            if (status != null) status("Scanning...");
+            object image = Call(item, "Transfer");
+            if (image == null) throw new Exception("The scanner returned no image. Try again.");
+
+            int width = Convert.ToInt32(Get(image, "Width"));
+            int height = Convert.ToInt32(Get(image, "Height"));
+            object fileData = Get(image, "FileData");
+            byte[] bytes = (byte[])Get(fileData, "BinaryData");
+            AppSettings.Log("  wia image " + width + "x" + height + ", " + bytes.Length + " bytes");
+
+            if (status != null) status("Saving...");
+            using (MemoryStream stream = new MemoryStream(bytes))
+            using (Image bitmap = Image.FromStream(stream))
+            {
+                bitmap.Save(outputPath, ImageFormat.Png);
+            }
         }
     }
 
@@ -361,7 +509,7 @@ namespace CanonScan
 
         static string Describe(AppSettings s)
         {
-            return string.Format("{0} dpi {1}, {2}", s.Dpi, ColorName(s.ColorMode), ScanRunner.PageArg(s.PageSize));
+            return string.Format("{0} dpi {1}, {2}", s.Dpi, ColorName(s.ColorMode), ScanRunner.PageLabel(s.PageSize));
         }
 
         protected override void OnShown(EventArgs e)
@@ -369,6 +517,8 @@ namespace CanonScan
             base.OnShown(e);
             Thread t = new Thread(RunScan);
             t.IsBackground = true;
+            // WIA's automation layer wants a single-threaded apartment.
+            try { t.SetApartmentState(ApartmentState.STA); } catch { }
             t.Start();
         }
 
@@ -379,79 +529,48 @@ namespace CanonScan
             detail.Text = sub;
         }
 
+        void SetDetail(string text)
+        {
+            if (IsDisposed) return;
+            detail.Text = text;
+        }
+
         void RunScan()
         {
             string output = null;
             string error = null;
             DateTime stamp = DateTime.Now;
+            string driver = ScanRunner.ResolveDriver(settings);
             try
             {
-                if (!File.Exists(settings.Naps2Path))
-                    throw new Exception("NAPS2 console not found at " + settings.Naps2Path);
-
                 Directory.CreateDirectory(settings.OutputFolder);
                 output = ScanRunner.UniquePath(settings.OutputFolder, stamp);
 
-                ProcessStartInfo psi = new ProcessStartInfo();
-                psi.FileName = settings.Naps2Path;
-                psi.Arguments = ScanRunner.BuildArguments(settings, output);
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                psi.RedirectStandardError = true;
-                psi.WorkingDirectory = Path.GetDirectoryName(settings.Naps2Path);
-
-                AppSettings.Log("START " + psi.Arguments);
+                AppSettings.Log("START " + driver + " dpi=" + settings.Dpi + " color=" + settings.ColorMode +
+                    " size=" + settings.PageSize + " -> " + output);
                 AppSettings.Log("  context: user=" + Environment.UserName +
                     " session=" + Process.GetCurrentProcess().SessionId +
                     " interactive=" + Environment.UserInteractive);
 
-                StringBuilder err = new StringBuilder();
-                Process p = new Process();
-                p.StartInfo = psi;
-                p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs ev)
+                if (driver == "wia")
                 {
-                    if (!string.IsNullOrEmpty(ev.Data)) AppSettings.Log("  out: " + ev.Data);
-                };
-                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs ev)
+                    WiaScan.Scan(settings, output, delegate(string text) { SetDetail(text); });
+                }
+                else
                 {
-                    if (!string.IsNullOrEmpty(ev.Data))
-                    {
-                        err.AppendLine(ev.Data);
-                        AppSettings.Log("  err: " + ev.Data);
-                    }
-                };
-
-                scanProcess = p;
-                p.Start();
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
-
-                // Expected scan time grows with the square of the resolution.
-                double expected = Math.Pow(settings.Dpi / 600.0, 2.0) * 40.0;
-                int timeoutMs = (int)((expected * 2.0 + 90.0) * 1000.0);
-                bool exited = p.WaitForExit(timeoutMs);
-                if (!exited)
-                {
-                    try { p.Kill(); } catch { }
-                    try { p.WaitForExit(5000); } catch { }
-                    error = "The scan did not finish within " + (timeoutMs / 1000) +
-                        " seconds and was stopped. Check the scanner is connected, then try again.";
+                    RunTwain(output);
                 }
 
-                int code = exited ? p.ExitCode : -1;
-                p.Dispose();
-                scanProcess = null;
-
-                if (code != 0 || !File.Exists(output))
-                {
-                    error = error ?? ("NAPS2 exited with code " + code + ".");
-                    if (err.Length > 0) error += "\n\n" + err.ToString().Trim();
-                }
+                if (!File.Exists(output))
+                    throw new Exception("The scan finished but no file was written.");
             }
             catch (Exception ex)
             {
-                error = ex.Message;
+                Exception inner = ex;
+                while (inner is TargetInvocationException && inner.InnerException != null)
+                    inner = inner.InnerException;
+                error = inner.Message;
+                AppSettings.Log("  trace: " + ex);
             }
 
             finished = true;
@@ -464,13 +583,98 @@ namespace CanonScan
             catch { }
         }
 
+        // High-resolution scans go through the small 32-bit TWAIN helper, which
+        // lets ScanGear write the image itself (no large buffers in-process).
+        void RunTwain(string output)
+        {
+            string helper = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TwainScan.exe");
+            if (!File.Exists(helper))
+                throw new Exception("TwainScan.exe is missing next to CanonScan.exe. Run setup.bat to reinstall.");
+
+            // ScanGear writes a BMP; the 64-bit parent converts it to PNG.
+            string raw = output + ".bmp";
+            if (File.Exists(raw)) { try { File.Delete(raw); } catch { } }
+
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = helper;
+            psi.Arguments = "--output \"" + raw + "\" --dpi " + settings.Dpi +
+                " --color " + settings.ColorMode + " --page " + settings.PageSize +
+                " --device \"" + settings.Device + "\"";
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            psi.WorkingDirectory = Path.GetDirectoryName(helper);
+
+            StringBuilder err = new StringBuilder();
+            Process p = new Process();
+            p.StartInfo = psi;
+            p.OutputDataReceived += delegate(object sender, DataReceivedEventArgs ev)
+            {
+                if (!string.IsNullOrEmpty(ev.Data)) AppSettings.Log("  out: " + ev.Data);
+            };
+            p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs ev)
+            {
+                if (!string.IsNullOrEmpty(ev.Data))
+                {
+                    err.AppendLine(ev.Data);
+                    AppSettings.Log("  err: " + ev.Data);
+                }
+            };
+
+            scanProcess = p;
+            p.Start();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+
+            // Expected scan time grows with the square of the resolution.
+            double expected = Math.Pow(settings.Dpi / 600.0, 2.0) * 40.0;
+            int timeoutMs = (int)((expected * 2.0 + 90.0) * 1000.0);
+            bool exited = p.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                try { p.Kill(); } catch { }
+                try { p.WaitForExit(5000); } catch { }
+                p.Dispose();
+                scanProcess = null;
+                throw new Exception("The scan did not finish within " + (timeoutMs / 1000) +
+                    " seconds and was stopped. Check the scanner is connected, then try again.");
+            }
+
+            int code = p.ExitCode;
+            p.Dispose();
+            scanProcess = null;
+
+            if (code != 0)
+            {
+                try { File.Delete(raw); } catch { }
+                string message = err.Length > 0 ? err.ToString().Trim()
+                    : "The scan engine failed (exit code " + code + ").";
+                throw new Exception(message);
+            }
+
+            if (!File.Exists(raw))
+                throw new Exception("The scanner reported success but produced no image.");
+
+            try
+            {
+                SetDetail("Writing PNG...");
+                BmpToPng.Convert(raw, output);
+            }
+            finally
+            {
+                try { File.Delete(raw); } catch { }
+            }
+        }
+
         void ShowResult(string output, string error)
         {
-            bar.Style = ProgressBarStyle.Continuous;
-            bar.Value = 100;
-
             if (error != null)
             {
+                // Don't leave a completed-looking progress bar on a failure.
+                bar.Style = ProgressBarStyle.Continuous;
+                bar.Value = 0;
+                bar.ForeColor = Color.FromArgb(180, 30, 30);
                 status.Text = "Scan failed";
                 status.ForeColor = Color.FromArgb(180, 30, 30);
                 detail.Text = FirstLines(error, 3);
@@ -479,6 +683,9 @@ namespace CanonScan
                 System.Media.SystemSounds.Hand.Play();
                 return;
             }
+
+            bar.Style = ProgressBarStyle.Continuous;
+            bar.Value = 100;
 
             savedPath = output;
             FileInfo fi = new FileInfo(output);
