@@ -70,6 +70,7 @@ files only — the setup does not install IJ Scan Utility or any Canon program.
 ```bat
 setup.bat -Install -Quiet
 setup.bat -Install -ToolDir "D:\Apps\CanonScan" -ScanDir "D:\Scans" -Dpi 1200
+setup.bat -Install -Rotate180
 setup.bat -Install -SkipScanGear
 setup.bat -Uninstall -RemoveScanGear -RemoveToolDir -Quiet
 ```
@@ -83,6 +84,7 @@ setup.bat -Uninstall -RemoveScanGear -RemoveToolDir -Quiet
 | `-Dpi` | `600` | Resolution for a new settings file |
 | `-Color` | `color` | `color`, `gray` or `bw` |
 | `-PageSize` | `a4` | `a4`, `letter`, `a5` or `full` (whole glass) |
+| `-Rotate180` | off | Rotate new scans 180° (for pages placed bottom-to-front) |
 | `-WithScanGear` / `-SkipScanGear` | ask | Install the high-resolution driver, or explicitly skip it |
 | `-ScanGearPackage` | download | Path to Canon's `sc68-win-lide300-*.exe` |
 | `-Force` | off | Overwrite an existing `settings.ini` |
@@ -113,14 +115,23 @@ installed ScanGear.
 
 Open **CanoScan LiDE 300 Settings** from the Start Menu, the desktop shortcut, or
 by pressing **COPY** / **SEND**. The window offers resolution, colour mode, page
-size, output folder, and an option to open each scan in an external editor
-(auto-detected where possible). **Scan now** tests the settings without using the
-scanner buttons.
+size, output folder, an option to open each scan in an external editor
+(auto-detected where possible), and **Rotate 180°**. **Scan now** tests the
+settings without using the scanner buttons.
+
+**Rotate 180°** is for pages placed with their bottom edge at the scanner's
+button side. Aligning an upper corner of the page with the arrow (alignment
+mark) on the glass, as in Canon's manual, produces an upright scan without
+rotation.
 
 Settings are stored in `settings.ini` and re-read on every press.
 
 ## Notes and troubleshooting
 
+- **The scan is upside down.** The image matches the page as placed on the
+  glass. Align an upper corner of the page with the arrow (alignment mark) on
+  the glass, or tick **Rotate 180°** in Settings if you prefer to place the
+  bottom edge at the buttons.
 - **A button does nothing.** Run `setup.bat` again (repair). The logs
   (`setup.log` and `scan.log` in the program folder) record every press.
 - **"Scan failed — the scanner is busy".** Another program is using the scanner.

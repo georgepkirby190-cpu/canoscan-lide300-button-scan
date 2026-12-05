@@ -94,6 +94,7 @@ namespace CanonScan
         public string Driver = "auto";         // auto | wia | twain
         public string OutputFolder = "";       // defaults to Pictures\Scans
         public bool OpenInKrita = false;
+        public bool Rotate180 = false;
         public string Device = "CanoScan LiDE 300";
         public string KritaPath = "";
 
@@ -144,6 +145,7 @@ namespace CanonScan
                             case "driver": s.Driver = val.ToLowerInvariant(); break;
                             case "output": s.OutputFolder = val; break;
                             case "openkrita": s.OpenInKrita = (val == "1" || val.ToLowerInvariant() == "true"); break;
+                            case "rotate": s.Rotate180 = (val == "180" || val == "1" || val.ToLowerInvariant() == "true"); break;
                             case "device": s.Device = val; break;
                             case "krita": s.KritaPath = val; break;
                         }
@@ -171,6 +173,7 @@ namespace CanonScan
             sb.AppendLine("driver=" + Driver);
             sb.AppendLine("output=" + OutputFolder);
             sb.AppendLine("openkrita=" + (OpenInKrita ? "1" : "0"));
+            sb.AppendLine("rotate=" + (Rotate180 ? "180" : "0"));
             sb.AppendLine("device=" + Device);
             sb.AppendLine("krita=" + KritaPath);
             File.WriteAllText(IniPath, sb.ToString(), Encoding.UTF8);
@@ -423,6 +426,9 @@ namespace CanonScan
             using (MemoryStream stream = new MemoryStream(bytes))
             using (Image bitmap = Image.FromStream(stream))
             {
+                // The driver returns the page as laid on the glass. Rotate when the
+                // page is placed with its bottom edge at the button side.
+                if (s.Rotate180) bitmap.RotateFlip(RotateFlipType.Rotate180FlipNone);
                 bitmap.Save(outputPath, ImageFormat.Png);
             }
         }
@@ -826,7 +832,7 @@ namespace CanonScan
             try
             {
                 SetDetail("Writing PNG...");
-                BmpToPng.Convert(raw, output);
+                BmpToPng.Convert(raw, output, settings.Rotate180);
             }
             finally
             {
@@ -919,6 +925,7 @@ namespace CanonScan
         ComboBox sizeBox;
         TextBox folderBox;
         CheckBox kritaBox;
+        CheckBox rotateBox;
         ComboBox driverBox;
         Label freeLabel;
 
@@ -1011,9 +1018,15 @@ namespace CanonScan
             y += 28;
             kritaBox = new CheckBox();
             kritaBox.Text = "Open each scan in Krita";
-            kritaBox.Bounds = new Rectangle(140, y, 250, 22);
+            kritaBox.Bounds = new Rectangle(140, y, 184, 22);
             kritaBox.Checked = s.OpenInKrita;
             Controls.Add(kritaBox);
+
+            rotateBox = new CheckBox();
+            rotateBox.Text = "Rotate 180 deg";
+            rotateBox.Bounds = new Rectangle(330, y, 108, 22);
+            rotateBox.Checked = s.Rotate180;
+            Controls.Add(rotateBox);
 
             y += 32;
             AddLabel("Scan engine", 18, y);
@@ -1137,6 +1150,7 @@ namespace CanonScan
             settings.PageSize = sizeBox.SelectedIndex == 1 ? "letter" : (sizeBox.SelectedIndex == 2 ? "a5" : (sizeBox.SelectedIndex == 3 ? "full" : "a4"));
             settings.OutputFolder = folder;
             settings.OpenInKrita = kritaBox.Checked;
+            settings.Rotate180 = rotateBox.Checked;
             settings.Driver = driverBox.SelectedIndex == 1 ? "wia" : (driverBox.SelectedIndex == 2 ? "twain" : "auto");
 
             try
@@ -1144,7 +1158,7 @@ namespace CanonScan
                 settings.Save();
                 AppSettings.Log("SETTINGS dpi=" + settings.Dpi + " color=" + settings.ColorMode +
                     " size=" + settings.PageSize + " out=" + settings.OutputFolder +
-                    " krita=" + settings.OpenInKrita);
+                    " krita=" + settings.OpenInKrita + " rotate=" + (settings.Rotate180 ? "180" : "0"));
             }
             catch (Exception ex)
             {

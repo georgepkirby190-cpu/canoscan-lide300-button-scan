@@ -20,6 +20,11 @@ static class BmpToPng
 
     public static void Convert(string bmpPath, string pngPath)
     {
+        Convert(bmpPath, pngPath, false);
+    }
+
+    public static void Convert(string bmpPath, string pngPath, bool rotate180)
+    {
         Header h;
         using (FileStream bmp = new FileStream(bmpPath, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20))
         {
@@ -29,7 +34,7 @@ static class BmpToPng
         string temp = pngPath + ".zlib";
         try
         {
-            WriteZlibRows(bmpPath, temp, h);
+            WriteZlibRows(bmpPath, temp, h, rotate180);
             WritePng(pngPath, temp, h);
         }
         finally
@@ -87,7 +92,7 @@ static class BmpToPng
         return h;
     }
 
-    static void WriteZlibRows(string bmpPath, string tempPath, Header h)
+    static void WriteZlibRows(string bmpPath, string tempPath, Header h, bool rotate180)
     {
         int outStride = OutStride(h);
         byte[] row = new byte[h.RowStride];
@@ -105,10 +110,12 @@ static class BmpToPng
             {
                 for (int y = 0; y < h.Height; y++)
                 {
-                    int sourceRow = h.BottomUp ? (h.Height - 1 - y) : y;
+                    int sourceRow;
+                    if (!rotate180) sourceRow = h.BottomUp ? (h.Height - 1 - y) : y;
+                    else sourceRow = h.BottomUp ? y : (h.Height - 1 - y);
                     bmp.Seek(h.PixelOffset + (long)sourceRow * h.RowStride, SeekOrigin.Begin);
                     ReadExact(bmp, row, h.RowStride);
-                    Transform(row, outRow, h);
+                    Transform(row, outRow, h, rotate180);
                     deflate.Write(outRow, 0, outRow.Length);
                     adler.Update(outRow, 0, outRow.Length);
                 }
@@ -130,7 +137,7 @@ static class BmpToPng
         }
     }
 
-    static void Transform(byte[] source, byte[] target, Header h)
+    static void Transform(byte[] source, byte[] target, Header h, bool reverse)
     {
         int width = h.Width;
         switch (h.BitsPerPixel)
@@ -138,7 +145,8 @@ static class BmpToPng
             case 24:
                 for (int x = 0; x < width; x++)
                 {
-                    int s = x * 3;
+                    int sx = reverse ? (width - 1 - x) : x;
+                    int s = sx * 3;
                     int t = 1 + x * 3;
                     target[t + 0] = source[s + 2];
                     target[t + 1] = source[s + 1];
@@ -148,7 +156,8 @@ static class BmpToPng
             case 32:
                 for (int x = 0; x < width; x++)
                 {
-                    int s = x * 4;
+                    int sx = reverse ? (width - 1 - x) : x;
+                    int s = sx * 4;
                     int t = 1 + x * 4;
                     target[t + 0] = source[s + 2];
                     target[t + 1] = source[s + 1];
@@ -157,10 +166,24 @@ static class BmpToPng
                 }
                 break;
             case 8:
-                Buffer.BlockCopy(source, 0, target, 1, width);
+                if (!reverse)
+                {
+                    Buffer.BlockCopy(source, 0, target, 1, width);
+                }
+                else
+                {
+                    for (int x = 0; x < width; x++) target[1 + x] = source[width - 1 - x];
+                }
                 break;
             default:
-                Buffer.BlockCopy(source, 0, target, 1, (width + 7) / 8);
+                int bytes = (width + 7) / 8;
+                Array.Clear(target, 1, bytes);
+                for (int x = 0; x < width; x++)
+                {
+                    int sx = reverse ? (width - 1 - x) : x;
+                    if ((source[sx >> 3] & (0x80 >> (sx & 7))) != 0)
+                        target[1 + (x >> 3)] |= (byte)(0x80 >> (x & 7));
+                }
                 break;
         }
     }

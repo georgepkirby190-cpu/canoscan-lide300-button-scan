@@ -24,6 +24,7 @@ param(
     [int]$Dpi = 600,
     [ValidateSet('color', 'gray', 'bw')][string]$Color = 'color',
     [ValidateSet('a4', 'letter', 'a5', 'full')][string]$PageSize = 'a4',
+    [switch]$Rotate180,
 
     [string]$ScanGearPackage,
     [switch]$WithScanGear,
@@ -170,6 +171,7 @@ function Write-SettingsFile {
         'driver=auto'
         "output=$out"
         'openkrita=0'
+        "rotate=$(if ($Rotate180) { '180' } else { '0' })"
         "device=$dev"
         'krita='
     )
