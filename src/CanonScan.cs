@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -427,6 +428,159 @@ namespace CanonScan
         }
     }
 
+    // Turns a raw exception into something a user can act on, while keeping the
+    // original text available under "Details".
+    class ScanFailure
+    {
+        public string Title;
+        public string Hint;
+        public string Detail;
+
+        static bool Has(string text, string needle)
+        {
+            return text != null && text.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        public static ScanFailure From(Exception ex)
+        {
+            Exception inner = ex;
+            while ((inner is TargetInvocationException) && inner.InnerException != null)
+                inner = inner.InnerException;
+
+            ScanFailure f = new ScanFailure();
+            f.Detail = inner.ToString();
+            f.Title = "Scan failed";
+            f.Hint = "The details below may help. They are also saved to scan.log.";
+
+            string message = inner.Message ?? string.Empty;
+            int code = (inner is COMException) ? ((COMException)inner).HResult : 0;
+
+            if (Has(message, "TwainScan.exe is missing"))
+            {
+                f.Title = "Installation incomplete";
+                f.Hint = "Run setup.bat to rebuild the program files.";
+            }
+            else if (code == unchecked((int)0x80210015) || Has(message, "No Canon scanner found over WIA"))
+            {
+                f.Title = "Scanner not found";
+                f.Hint = "Check the USB cable and that the scanner is switched on, then try again.";
+            }
+            else if (Has(message, "No Canon TWAIN data source"))
+            {
+                f.Title = "High-resolution driver not installed";
+                f.Hint = "Run setup.bat and choose to install high-resolution support, or scan at 600 dpi or less.";
+            }
+            else if (code == unchecked((int)0x80210006) || Has(message, "could not be opened") || Has(message, "busy"))
+            {
+                f.Title = "Scanner is busy";
+                f.Hint = "Another program is using the scanner. Close it and press the button again.";
+            }
+            else if (code == unchecked((int)0x80210007))
+            {
+                f.Title = "Lid is open";
+                f.Hint = "Close the scanner lid and try again.";
+            }
+            else if (code == unchecked((int)0x80210002) || code == unchecked((int)0x80210003))
+            {
+                f.Title = "Paper problem";
+                f.Hint = "Check the page is flat on the glass and try again.";
+            }
+            else if (Has(message, "never became ready"))
+            {
+                f.Title = "Scanner is not ready";
+                f.Hint = "Check the lid is closed and the scanner is idle, then try again.";
+            }
+            else if (Has(message, "refused PNG file transfer") || Has(message, "refused the scan format"))
+            {
+                f.Title = "Scanner driver rejected the format";
+                f.Hint = "Reinstall high-resolution support with setup.bat, or scan at 600 dpi or less.";
+            }
+            else if (Has(message, "wrote no file") || Has(message, "produced no image") || Has(message, "no image"))
+            {
+                f.Title = "No image received";
+                f.Hint = "The driver returned no data. Try again; if it keeps happening, reinstall the driver.";
+            }
+            else if (Has(message, "not enough space") || Has(message, "disk full"))
+            {
+                f.Title = "Disk is full";
+                f.Hint = "Free space on the output drive, or choose another folder in Settings.";
+            }
+            else if (Has(message, "Access to the path") || Has(message, "denied"))
+            {
+                f.Title = "Cannot write the file";
+                f.Hint = "The output folder is not writable. Choose another folder in Settings.";
+            }
+            else if (Has(message, "out of memory"))
+            {
+                f.Title = "Out of memory";
+                f.Hint = "Close other programs, or scan at a lower resolution.";
+            }
+            else if (Has(message, "did not finish within"))
+            {
+                f.Title = "Scan took too long";
+                f.Hint = "The scan was stopped. Check the scanner and try again, or use a lower resolution.";
+            }
+
+            return f;
+        }
+    }
+
+    class DetailsForm : Form
+    {
+        public DetailsForm(ScanFailure failure)
+        {
+            Text = "Scan failure details";
+            ClientSize = new Size(620, 366);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            Font = new Font("Segoe UI", 9f);
+
+            Label title = new Label();
+            title.Text = failure.Title;
+            title.Font = new Font("Segoe UI", 11f, FontStyle.Bold);
+            title.Bounds = new Rectangle(14, 12, 590, 24);
+            Controls.Add(title);
+
+            Label hint = new Label();
+            hint.Text = failure.Hint;
+            hint.Bounds = new Rectangle(14, 38, 590, 34);
+            hint.ForeColor = Color.FromArgb(80, 80, 80);
+            Controls.Add(hint);
+
+            TextBox box = new TextBox();
+            box.Multiline = true;
+            box.ReadOnly = true;
+            box.TabStop = false;
+            box.ScrollBars = ScrollBars.Both;
+            box.WordWrap = false;
+            box.Bounds = new Rectangle(14, 78, 592, 248);
+            box.Font = new Font("Consolas", 8.5f);
+            box.Text = failure.Detail;
+            box.SelectionStart = 0;
+            box.SelectionLength = 0;
+            Controls.Add(box);
+
+            Button copy = new Button();
+            copy.Text = "Copy";
+            copy.Bounds = new Rectangle(436, 334, 80, 26);
+            copy.Click += delegate
+            {
+                try { Clipboard.SetText(failure.Detail); } catch { }
+            };
+            Controls.Add(copy);
+
+            Button close = new Button();
+            close.Text = "Close";
+            close.Bounds = new Rectangle(526, 334, 80, 26);
+            close.Click += delegate { Close(); };
+            Controls.Add(close);
+
+            AcceptButton = close;
+        }
+    }
+
     class ScanForm : Form
     {
         readonly AppSettings settings;
@@ -435,9 +589,11 @@ namespace CanonScan
         readonly ProgressBar bar;
         readonly Button cancelButton;
         readonly Button openButton;
+        readonly Button detailsButton;
         readonly System.Windows.Forms.Timer closeTimer;
         Process scanProcess;
         string savedPath;
+        ScanFailure failure;
         volatile bool finished;
 
         public ScanForm(AppSettings s)
@@ -486,6 +642,19 @@ namespace CanonScan
             openButton.Visible = false;
             openButton.Click += delegate { OpenFolder(); };
             Controls.Add(openButton);
+
+            detailsButton = new Button();
+            detailsButton.Text = "Details";
+            detailsButton.Bounds = new Rectangle(16, 98, 80, 24);
+            detailsButton.Visible = false;
+            detailsButton.Click += delegate
+            {
+                if (failure != null)
+                {
+                    using (DetailsForm d = new DetailsForm(failure)) d.ShowDialog(this);
+                }
+            };
+            Controls.Add(detailsButton);
 
             closeTimer = new System.Windows.Forms.Timer();
             closeTimer.Interval = 5000;
@@ -566,10 +735,8 @@ namespace CanonScan
             }
             catch (Exception ex)
             {
-                Exception inner = ex;
-                while (inner is TargetInvocationException && inner.InnerException != null)
-                    inner = inner.InnerException;
-                error = inner.Message;
+                failure = ScanFailure.From(ex);
+                error = failure.Title;
                 AppSettings.Log("  trace: " + ex);
             }
 
@@ -578,7 +745,7 @@ namespace CanonScan
 
             try
             {
-                BeginInvoke(new Action(delegate { ShowResult(output, error); }));
+                BeginInvoke(new Action(delegate { ShowResult(output, failure); }));
             }
             catch { }
         }
@@ -667,17 +834,19 @@ namespace CanonScan
             }
         }
 
-        void ShowResult(string output, string error)
+        void ShowResult(string output, ScanFailure problem)
         {
-            if (error != null)
+            if (problem != null)
             {
                 // Don't leave a completed-looking progress bar on a failure.
                 bar.Style = ProgressBarStyle.Continuous;
                 bar.Value = 0;
                 bar.ForeColor = Color.FromArgb(180, 30, 30);
-                status.Text = "Scan failed";
+                status.Text = problem.Title;
                 status.ForeColor = Color.FromArgb(180, 30, 30);
-                detail.Text = FirstLines(error, 3);
+                detail.Text = problem.Hint;
+                detailsButton.Visible = true;
+                openButton.Visible = false;
                 cancelButton.Text = "Close";
                 cancelButton.Bounds = new Rectangle(334, 98, 80, 24);
                 System.Media.SystemSounds.Hand.Play();

@@ -137,6 +137,11 @@ Settings are stored in `settings.ini` and re-read on every press.
   `Trojan:MSIL/KillMBR.RDD!MTB`; the program only scans, writes image files and
   launches its own helper. If this happens, add an exclusion for the program
   folder, or submit the file to your antivirus vendor as a false positive.
+  A ready-made report is in
+  [docs/defender-false-positive.md](docs/defender-false-positive.md).
+- **What a failure means.** A failed scan shows a short reason and a suggested
+  fix, with a **Details** button containing the raw error text. The same text is
+  written to `scan.log`.
 - **Do not use Canon's full software installer unless you want its applications.**
   It requires the Print Spooler and installs IJ Scan Utility (about 85 MB).
   `setup.bat` needs neither.
